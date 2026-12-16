@@ -23,6 +23,8 @@ const DB_COLLECTION_IDS = [
 	"point_logs_4",
 	"point_logs_5",
 	"point_logs_6",
+	"point_logs_7",
+	"point_logs_8",
 ];
 
 // All-time point ledger (not tied to any season)
@@ -30,7 +32,7 @@ const DB_COLLECTION_POINT_LOGS_ALL = "point_logs_all";
 
 const SONGBIRDZ_CONTRACT_ABI = require(`${ABI_FOLDER}/SongBirdz.json`);
 
-const AUDIO_CONTRIBUTORS = require("./audio-contributors.json");
+const AUDIO_METADATA = require("./audio-metadata.json");
 const FAMILIES_DATA = require("./families.json");
 
 const UNIDENTIFIED_NAME = "UNIDENTIFIED";
@@ -66,7 +68,7 @@ const COLLECTION_SIZE = 1000;
 const MIN_BIRD_ID = 0;
 const MAX_BIRD_ID = (COLLECTION_NAMES.length * COLLECTION_SIZE) - 1;
 
-const FIRST_ID_TO_IDENTIFY = 2434;
+const FIRST_ID_TO_IDENTIFY = 2443;
 
 // Build data map of ID -> name|collection|answer-choices for all the birds
 
@@ -106,12 +108,11 @@ COLLECTION_KEYS.forEach((cKey, cIndex) => {
 			// Get the unique ID of the bird relative to the entire 10,000
 			const finalIndex = cIndex * COLLECTION_SIZE + birdIndex;
 
-			const audioContributionData = AUDIO_CONTRIBUTORS[finalIndex];
+			const audioMetadata = AUDIO_METADATA[finalIndex];
 
 			KEY_BIRD_DATA[finalIndex] = {
 				name: speciesName,
-				audioContributor: audioContributionData.author,
-				audioSpecies: audioContributionData.species,
+				audioDescription: audioMetadata?.description,
 				collectionName: COLLECTION_NAMES[cIndex],
 				collectionNumber: cIndex,
 				options: [],

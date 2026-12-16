@@ -48,18 +48,6 @@ class DB {
 
 	}
 
-	async createMemoryMatchLog(data) {
-		return await createMemoryMatchLog(this.client, data);
-	}
-
-	async getMemoryMatchLeaderboard(data) {
-		return await getMemoryMatchLeaderboard(this.client, data);
-	}
-
-	async getMemoryMatchGamesPlayed(address) {
-		return await getMemoryMatchGamesPlayed(this.client, address);
-	}
-
 	async fetchPointLog(collectionId, address, birdID) {
 		return await fetchPointLog(this.client, collectionId, address, birdID);
 	}

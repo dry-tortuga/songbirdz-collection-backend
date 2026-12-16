@@ -43,7 +43,13 @@ const rankSpeciesCounts = async (client, address, limit) => {
 			},
 			{
 				$unionWith: {
-					coll: DB_COLLECTION_POINT_LOGS_ALL,
+					coll: DB_COLLECTION_IDS[6],
+					pipeline: []
+				}
+			},
+			{
+				$unionWith: {
+					coll: DB_COLLECTION_IDS[7],
 					pipeline: []
 				}
 			},
@@ -146,7 +152,13 @@ const rankSpeciesCounts = async (client, address, limit) => {
 				},
 				{
 					$unionWith: {
-						coll: DB_COLLECTION_POINT_LOGS_ALL,
+						coll: DB_COLLECTION_IDS[6],
+						pipeline: []
+					}
+				},
+				{
+					$unionWith: {
+						coll: DB_COLLECTION_IDS[7],
 						pipeline: []
 					}
 				},
@@ -204,7 +216,13 @@ const rankSpeciesCounts = async (client, address, limit) => {
 				},
 				{
 					$unionWith: {
-						coll: DB_COLLECTION_POINT_LOGS_ALL,
+						coll: DB_COLLECTION_IDS[6],
+						pipeline: []
+					}
+				},
+				{
+					$unionWith: {
+						coll: DB_COLLECTION_IDS[7],
 						pipeline: []
 					}
 				},

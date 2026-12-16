@@ -63,9 +63,10 @@ task(TASK_NAME, TASK_DESCRIPTION, async (_, { ethers }) => {
 		// The transaction is now on chain!
 		console.log(`Tx=${receipt.hash}, gas=${receipt.gasUsed}, is mined in block ${receipt.blockNumber}`);
 
-		const tokenURI = await contract.tokenURI(i);
+		const tokenData = await contract.tokenURI(i);
 
-		console.log(tokenURI);
+		console.log(`\n\n`);
+		console.log(tokenData);
 
 		console.log('-------------------------------------------------------');
 
