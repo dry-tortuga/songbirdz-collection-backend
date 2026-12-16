@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 
-const { DB_COLLECTION_IDS, SPECIES_SUPPLY } = require("../constants");
+const { DB_COLLECTION_IDS, DB_COLLECTION_POINT_LOGS_ALL, SPECIES_SUPPLY } = require("../constants");
 
 // ---------------------------------------------------------------------------
 // Fake data to seed the in-memory "database" with
@@ -124,6 +124,8 @@ const memory = {
 		[DB_COLLECTION_IDS[4]]: seededPointLogsFor(DB_COLLECTION_IDS[4]),
 		[DB_COLLECTION_IDS[5]]: seededPointLogsFor(DB_COLLECTION_IDS[5]),
 
+		[DB_COLLECTION_POINT_LOGS_ALL]: [],
+
 	},
 
 	memoryMatchLogs: FAKE_ADDRESSES.slice(0, 5).map((address, idx) => ({
@@ -193,6 +195,32 @@ class FakeDB {
 		}
 
 		log.bird_id = data.bird_id;
+		log.amount = data.amount;
+		log.timestamp = data.timestamp;
+
+		return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+
+	}
+
+	async fetchPointLogByBird(collectionId, address, birdID) {
+
+		return memory.pointLogs[collectionId]?.find((log) =>
+			log.address === address &&
+			log.bird_id === birdID) ?? null;
+
+	}
+
+	async updatePointLogByBird(collectionId, data) {
+
+		const log = memory.pointLogs[collectionId]?.find((temp) =>
+			temp.address === data.address &&
+			temp.bird_id === data.bird_id);
+
+		if (!log) {
+			return { acknowledged: true, matchedCount: 0, modifiedCount: 0 };
+		}
+
+		log.species_id = data.species_id;
 		log.amount = data.amount;
 		log.timestamp = data.timestamp;
 
@@ -494,6 +522,7 @@ class FakeDB {
 			...memory.pointLogs[DB_COLLECTION_IDS[3]],
 			...memory.pointLogs[DB_COLLECTION_IDS[4]],
 			...memory.pointLogs[DB_COLLECTION_IDS[5]],
+			...memory.pointLogs[DB_COLLECTION_POINT_LOGS_ALL],
 		];
 
 		const speciesByAddress = {};

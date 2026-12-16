@@ -1,4 +1,4 @@
-const { DB_COLLECTION_CURRENT_POINTS_SEASON, DB_COLLECTION_IDS, SPECIES_SUPPLY } = require("../constants");
+const { DB_COLLECTION_IDS, DB_COLLECTION_POINT_LOGS_ALL, SPECIES_SUPPLY } = require("../constants");
 const DB = require("../db");
 
 const LEADERBOARD_SIZE = 55;
@@ -12,7 +12,7 @@ const getPointsLeaderboard = async (req, res, next) => {
 	const address = req.query.address;
 	const limit = LEADERBOARD_SIZE;
 
-	let dbCollectionId = DB_COLLECTION_CURRENT_POINTS_SEASON;
+	let dbCollectionId = DB_COLLECTION_POINT_LOGS_ALL;
 
 	if (req.query.season === "1") {
 		dbCollectionId = DB_COLLECTION_IDS[0];
@@ -24,6 +24,8 @@ const getPointsLeaderboard = async (req, res, next) => {
 		dbCollectionId = DB_COLLECTION_IDS[3];
 	} else if (req.query.season === "5") {
 		dbCollectionId = DB_COLLECTION_IDS[4];
+	} else if (req.query.season === "6") {
+		dbCollectionId = DB_COLLECTION_IDS[5];
 	}
 
 	// Fetch the results for the leaderboard

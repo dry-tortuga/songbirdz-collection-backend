@@ -1,1 +1,2 @@
 require("./sendBirdOfTheWeekNotifications");
+require("./backfillSpeciesPoints");

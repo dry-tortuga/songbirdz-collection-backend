@@ -1,12 +1,10 @@
 const fetchPointLog = require("./fetchPointLog");
+const fetchPointLogByBird = require("./fetchPointLogByBird");
 const createPointLog = require("./createPointLog");
 const updatePointLog = require("./updatePointLog");
+const updatePointLogByBird = require("./updatePointLogByBird");
 const fetchPointLogs = require("./fetchPointLogs");
 const rankPointLogs = require("./rankPointLogs");
-
-const createMemoryMatchLog = require("./createMemoryMatchLog");
-const getMemoryMatchLeaderboard = require("./getMemoryMatchLeaderboard");
-const getMemoryMatchGamesPlayed = require("./getMemoryMatchGamesPlayed");
 
 const fetchDailyStreak = require("./fetchDailyStreak");
 const updateDailyStreak = require("./updateDailyStreak");
@@ -66,12 +64,20 @@ class DB {
 		return await fetchPointLog(this.client, collectionId, address, birdID);
 	}
 
+	async fetchPointLogByBird(collectionId, address, birdID) {
+		return await fetchPointLogByBird(this.client, collectionId, address, birdID);
+	}
+
 	async createPointLog(collectionId, data) {
 		return await createPointLog(this.client, collectionId, data);
 	}
 
 	async updatePointLog(collectionId, data) {
 		return await updatePointLog(this.client, collectionId, data);
+	}
+
+	async updatePointLogByBird(collectionId, data) {
+		return await updatePointLogByBird(this.client, collectionId, data);
 	}
 
 	async fetchPointLogs(collectionId, address) {

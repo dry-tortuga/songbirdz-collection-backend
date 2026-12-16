@@ -1,4 +1,4 @@
-const { DB_COLLECTION_IDS, SPECIES_SUPPLY } = require('../constants');
+const { DB_COLLECTION_IDS, DB_COLLECTION_POINT_LOGS_ALL, SPECIES_SUPPLY } = require('../constants');
 
 const rankSpeciesCounts = async (client, address, limit) => {
 
@@ -38,6 +38,12 @@ const rankSpeciesCounts = async (client, address, limit) => {
 			{
 				$unionWith: {
 					coll: DB_COLLECTION_IDS[5],
+					pipeline: []
+				}
+			},
+			{
+				$unionWith: {
+					coll: DB_COLLECTION_POINT_LOGS_ALL,
 					pipeline: []
 				}
 			},
@@ -139,6 +145,12 @@ const rankSpeciesCounts = async (client, address, limit) => {
 					}
 				},
 				{
+					$unionWith: {
+						coll: DB_COLLECTION_POINT_LOGS_ALL,
+						pipeline: []
+					}
+				},
+				{
 					$match: {
 						address: currentUserAddress,
 						species_id: { $lt: 1000 },
@@ -187,6 +199,12 @@ const rankSpeciesCounts = async (client, address, limit) => {
 				{
 					$unionWith: {
 						coll: DB_COLLECTION_IDS[5],
+						pipeline: []
+					}
+				},
+				{
+					$unionWith: {
+						coll: DB_COLLECTION_POINT_LOGS_ALL,
 						pipeline: []
 					}
 				},

@@ -1,5 +1,5 @@
 const {
-	DB_COLLECTION_CURRENT_POINTS_SEASON,
+	DB_COLLECTION_POINT_LOGS_ALL,
 	KEY_BIRD_DATA,
 	SOURCE_SPECIES_DATA,
 } = require("../constants");
@@ -79,7 +79,7 @@ const storePoints = async (db, pointResults) => {
 			const birdIntegerID = data.hasOwnProperty('bird_id') ? parseInt(data.bird_id, 10) : null;
 
 			const existingLog = await db.fetchPointLog(
-				DB_COLLECTION_CURRENT_POINTS_SEASON,
+				DB_COLLECTION_POINT_LOGS_ALL,
 				address,
 				speciesIntegerID
 			);
@@ -90,7 +90,7 @@ const storePoints = async (db, pointResults) => {
 				// Check if entry should be updated with higher point earned amount
 				if (existingLog.amount < data.amount) {
 
-					await db.updatePointLog(DB_COLLECTION_CURRENT_POINTS_SEASON, {
+					await db.updatePointLog(DB_COLLECTION_POINT_LOGS_ALL, {
 						address,
 						species_id: speciesIntegerID,
 						bird_id: birdIntegerID,
@@ -103,10 +103,71 @@ const storePoints = async (db, pointResults) => {
 			// If not, then create a new entry for the user-species-id
 			} else {
 
-				await db.createPointLog(DB_COLLECTION_CURRENT_POINTS_SEASON, {
+				await db.createPointLog(DB_COLLECTION_POINT_LOGS_ALL, {
 					address,
 					species_id: speciesIntegerID,
 					bird_id: birdIntegerID,
+					amount: data.amount,
+					timestamp: data.timestamp,
+				});
+
+			}
+
+		}
+
+	}
+
+};
+
+// Store points in the all-time ledger, awarding each user at most once per bird ID
+const storeBirdPoints = async (db, pointResults) => {
+
+	// Loop through each address in the results
+	for (const address in pointResults) {
+
+		const birdEvents = pointResults[address];
+
+		// Loop through each bird ID event for the address in the results
+		for (const birdID in birdEvents) {
+
+			const data = birdEvents[birdID];
+
+			const birdIntegerID = parseInt(birdID, 10);
+			const speciesIntegerID = parseInt(data.species_id, 10);
+
+			console.log(
+				`-------- Checking for bird_id=${birdIntegerID} for address=${address} ---------`
+			);
+
+			const existingLog = await db.fetchPointLogByBird(
+				DB_COLLECTION_POINT_LOGS_ALL,
+				address,
+				birdIntegerID
+			);
+
+			// Check if the user already earned points for this bird
+			if (existingLog) {
+
+				// Only update the entry if a higher point amount was earned
+				if (existingLog.amount < data.amount) {
+
+					await db.updatePointLogByBird(DB_COLLECTION_POINT_LOGS_ALL, {
+						address,
+						bird_id: birdIntegerID,
+						species_id: speciesIntegerID,
+						amount: data.amount,
+						timestamp: data.timestamp,
+					});
+
+				}
+
+			// If not, then create a new entry for the user-bird-id
+			} else {
+
+				await db.createPointLog(DB_COLLECTION_POINT_LOGS_ALL, {
+					address,
+					bird_id: birdIntegerID,
+					species_id: speciesIntegerID,
 					amount: data.amount,
 					timestamp: data.timestamp,
 				});
@@ -123,4 +184,5 @@ module.exports = {
 	convertBirdIDtoSpeciesID,
 	processPoints,
 	storePoints,
+	storeBirdPoints,
 };

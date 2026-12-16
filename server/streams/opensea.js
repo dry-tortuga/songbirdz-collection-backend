@@ -2,9 +2,8 @@ const { OpenSeaStreamClient, Network } = require("@opensea/stream-js");
 const { WebSocket } = require("ws");
 const { LocalStorage } = require("node-localstorage");
 
-const { CURRENT_POINTS_SEASON_END_DATE } = require("../constants");
 const DB = require("../db");
-const { processPoints, storePoints } = require("../utils/points");
+const { processPoints, storeBirdPoints } = require("../utils/points");
 
 // https://docs.opensea.io/reference/stream-api-overview
 
@@ -99,16 +98,6 @@ const initOpenseaStream = () => {
 					throw new Error(`Encountered an invalid contract address=${nftPiecesID[1]} for a transfer!`);
 				}
 
-				// Check to make sure the event occurred before the season end date
-				const sentAt = new Date(event.sent_at);
-
-				if (sentAt.valueOf() > CURRENT_POINTS_SEASON_END_DATE.valueOf()) {
-
-					console.log(`Ignoring event sent after deadline, i.e. sent_at=${event.sent_at}`);
-					return;
-
-				}
-
 				const parsedStringId = nftPiecesID[2];
 
 				const quantity = payload.quantity;
@@ -133,8 +122,9 @@ const initOpenseaStream = () => {
 
 				const result = {
 					[to]: {
-						[speciesID]: {
+						[id]: {
 							bird_id: id,
+							species_id: speciesID,
 							amount: pointsToAward,
 							timestamp: new Date(timestamp),
 						},
@@ -145,7 +135,7 @@ const initOpenseaStream = () => {
 
 				console.log(result);
 
-				await storePoints(db, result);
+				await storeBirdPoints(db, result);
 
 			} catch (error) {
 				console.log(error);
@@ -184,16 +174,6 @@ const initOpenseaStream = () => {
 					throw new Error(`Encountered an invalid contract address=${nftPiecesID[1]} for a sale!`);
 				}
 
-				// Check to make sure the event occurred before the season end date
-				const sentAt = new Date(event.sent_at);
-
-				if (sentAt.valueOf() > CURRENT_POINTS_SEASON_END_DATE.valueOf()) {
-
-					console.log(`Ignoring event sent after deadline, i.e. sent_at=${event.sent_at}`);
-					return;
-
-				}
-
 				const parsedStringId = nftPiecesID[2];
 
 				const quantity = payload.quantity;
@@ -220,8 +200,9 @@ const initOpenseaStream = () => {
 
 				const result = {
 					[to]: {
-						[speciesID]: {
+						[id]: {
 							bird_id: id,
+							species_id: speciesID,
 							amount: pointsToAward,
 							timestamp: new Date(timestamp),
 						},
@@ -232,7 +213,7 @@ const initOpenseaStream = () => {
 
 				console.log(result);
 
-				await storePoints(db, result);
+				await storeBirdPoints(db, result);
 
 			} catch (error) {
 				console.log(error);

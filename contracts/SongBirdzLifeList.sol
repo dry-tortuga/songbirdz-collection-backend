@@ -6,6 +6,8 @@ import "@openzeppelin/contracts/access/Ownable.sol";
 import "@openzeppelin/contracts/utils/Base64.sol";
 import "@openzeppelin/contracts/utils/Strings.sol";
 import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
+import "@openzeppelin/contracts/utils/structs/BitMaps.sol";
+import "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
 /**
  * @dev The Songbirdz Life List
@@ -26,7 +28,9 @@ interface ISongbirdz {
 	function ownerOf(uint256 tokenId) external view returns (address);
 }
 
-contract SongBirdzLifeList is ERC721, Ownable {
+contract SongBirdzLifeList is ERC721, Ownable, ReentrancyGuard {
+
+	using BitMaps for BitMaps.BitMap;
 
 	/* -------------------- CONSTANTS --------------- */
 
@@ -35,9 +39,6 @@ contract SongBirdzLifeList is ERC721, Ownable {
 
 	// The total number of species in the Songbirdz collection
 	uint16 private constant NUMBER_OF_SPECIES = 800;
-
-	// The number of 256-bit rows needed for the species bitmask (800/256 = 3.125)
-	uint256 private constant SPECIES_BITMAP_ROWS = 4;
 
 	// The unlock tiers for the life list, i.e. the maximum number of species
 	// that a user can record before needing to unlock the next tier
@@ -87,6 +88,9 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	// True, if backfill of user unlocked tiers (for past species history) is permanently locked
 	bool public isHistoryTiersLocked = false;
 
+	// True, if claiming records is enabled for the life list
+	bool public isClaimEnabled = false;
+
 	// There are a total of 800 species in the collection
 	mapping(uint16 => Species) private species;
 
@@ -134,6 +138,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	error HistoryTiersLocked();
 	error InvalidTier();
 	error InvalidHistoryProof();
+	error LifeListClaimsDisabled();
 
 	error SpeciesAlreadyExists();
 	error SpeciesOutOfOrder();
@@ -150,6 +155,8 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	error InsufficientFunds();
 	error TierCapacityReached();
 
+	error Soulbound();
+
 	/* --------------------- CUSTOM STRUCTS --------------- */
 
 	struct Species {
@@ -165,7 +172,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	struct LifeList {
 		uint16 count; // The number of species recorded by the user
 		uint8 unlockedTier; // The current unlocked tier of the user
-		mapping(uint16 => uint256) speciesBitmap; // Bitmask of the species recorded by the user (up to 4 rows of 256 bits)
+		BitMaps.BitMap species; // Bitmask of the species recorded by the user
 	}
 
 	/* ----------------------- CONSTRUCTOR ------------------------- */
@@ -178,29 +185,43 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	/* ------------------------ ADMIN METHODS (PUBLIC) -------------------------- */
 
 	/**
-	 * @dev Updates the merkle tree root and locked status, which is used
+	 * @dev Updates the merkle tree root, which is used
 	 * to allow users to record species IDs from the past history of Songbirdz.
 	 *
 	 * @dev NOTE: Only called by the contract owner.
 	 */
-	function publicSetMerkleTree(bytes32 _root, bool _locked) external onlyOwner {
+	function publicSetMerkleTree(bytes32 _root) external onlyOwner {
 
 		if (isHistoryTreeLocked) {
 			revert HistoryTreeLocked();
 		}
 
 		historyMerkleTree = _root;
-		isHistoryTreeLocked = _locked;
 
 	}
 
 	/**
-	 * @dev Updates the current unlocked tier for a user, which is used
+	 * @dev Locks the merkle tree root, which is used
 	 * to allow users to record species IDs from the past history of Songbirdz.
 	 *
 	 * @dev NOTE: Only called by the contract owner.
 	 */
-	function publicBackfillTiers(address _address, uint8 _tier, bool _locked) external onlyOwner {
+	function publicLockMerkleTree() external onlyOwner {
+
+		if (isHistoryTreeLocked) {
+			revert HistoryTreeLocked();
+		}
+
+		isHistoryTreeLocked = true;
+
+	}
+
+	/**
+	 * @dev Updates the initial unlocked tier for a user.
+	 *
+	 * @dev NOTE: Only called by the contract owner.
+	 */
+	function publicBackfillTiers(address _address, uint8 _tier) external onlyOwner {
 
 		if (isHistoryTiersLocked) {
 			revert HistoryTiersLocked();
@@ -214,7 +235,35 @@ contract SongBirdzLifeList is ERC721, Ownable {
 
 		user.unlockedTier = _tier;
 
-		isHistoryTiersLocked = _locked;
+	}
+
+	/**
+	 * @dev Locks the initial unlocked tiers for all users.
+	 *
+	 * @dev NOTE: Only called by the contract owner.
+	 */
+	function publicLockBackfillTiers() external onlyOwner {
+
+		if (isHistoryTiersLocked) {
+			revert HistoryTiersLocked();
+		}
+
+		isHistoryTiersLocked = true;
+
+	}
+
+	/**
+	 * @dev Enables claims for life list records.
+	 *
+	 * @dev NOTE: Only called by the contract owner.
+	 */
+	function publicEnableLifeListClaims() external onlyOwner {
+
+		if (isClaimEnabled) {
+			revert LifeListClaimsDisabled();
+		}
+
+		isClaimEnabled = true;
 
 	}
 
@@ -282,98 +331,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 		}
 	}
 
-	/* -------------------- CLAIMING LIFE LIST RECORDS (PUBLIC) ------------------ */
-
-	/**
-	 * @dev Claims a new species record in your Life List by owning the bird.
-	 *
-	 * @param birdId  The ID of the bird you currently own.
-	 */
-	function publicMintLifeListRecordFromOwnership(uint16 birdId) external {
-
-		LifeList storage user = users[msg.sender];
-
-		// Can never claim species outside of the collection
-		if (birdId >= NUMBER_OF_BIRDS) {
-			revert InvalidBirdId();
-		}
-
-		// Can never claim to have identified a species that does not exist yet
-		uint16 speciesId = birdIdToSpeciesId[birdId];
-
-		if (!species[speciesId].exists) {
-			revert InvalidBirdId();
-		}
-
-		// Can only claim a species once
-		if (_isSpeciesRecorded(user, speciesId)) {
-			revert SpeciesAlreadyIdentified();
-		}
-
-		// Must still own the bird
-		if (songbirdzContract.ownerOf(birdId) != msg.sender) {
-			revert NotBirdOwner();
-		}
-
-		// Store the recording
-
-		uint16[] memory birdIdsToCommit = new uint16[](1);
-		uint16[] memory speciesIdsToCommit = new uint16[](1);
-
-		birdIdsToCommit[0] = birdId;
-		speciesIdsToCommit[0] = speciesId;
-
-		_commitLifeListRecords(user, birdIdsToCommit, speciesIdsToCommit, 1);
-
-	}
-
-	/**
-	 * @dev Claims a new species record in your Life List from your past history,
-	 * i.e. for birds that you owned in the past but have since sold.
-	 *
-	 * @param birdId        The ID of the bird you previously owned.
-	 * @param speciesId     The species ID of that bird.
-	 * @param speciesProof  Your merkle proof for the bird.
-	 */
-	function publicMintLifeListRecordFromHistory(
-		uint16 birdId,
-		uint16 speciesId,
-		bytes32[] calldata speciesProof
-	) external {
-
-		LifeList storage user = users[msg.sender];
-
-		// Can never claim species outside of the collection
-		if (birdId >= NUMBER_OF_BIRDS) {
-			revert InvalidBirdId();
-		}
-
-		// Can only claim a species once
-		if (_isSpeciesRecorded(user, speciesId)) {
-			revert SpeciesAlreadyIdentified();
-		}
-
-		// Validate the bird ownership claim via the merkle proof provided
-
-		bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(birdId, speciesId, msg.sender))));
-
-		if (!MerkleProof.verify(speciesProof, historyMerkleTree, leaf)) {
-			revert InvalidHistoryProof();
-		}
-
-		// Store the recording
-
-		uint16[] memory birdIdsToCommit = new uint16[](1);
-		uint16[] memory speciesIdsToCommit = new uint16[](1);
-
-		birdIdsToCommit[0] = birdId;
-		speciesIdsToCommit[0] = speciesId;
-
-		_commitLifeListRecords(user, birdIdsToCommit, speciesIdsToCommit, 1);
-
-	}
-
-	/* ------------------- CLAIMING MULTIPLE LIFE LIST RECORDS (PUBLIC) ------------------- */
+	/* ------------------- CLAIMING LIFE LIST RECORDS (PUBLIC) ------------------- */
 
 	/**
 	 * @dev Claims a new species record in your Life List for each bird that you
@@ -387,7 +345,11 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param birdIdsToClaim  The list of IDs of birds to claim.
 	 */
-	function publicMintLifeListRecordsFromOwnership(uint16[] calldata birdIdsToClaim) external {
+	function publicMintLifeListRecordsFromOwnership(uint16[] calldata birdIdsToClaim) external nonReentrant {
+
+		if (!isClaimEnabled) {
+			revert LifeListClaimsDisabled();
+		}
 
 		if (birdIdsToClaim.length == 0) {
 			revert EmptyMint();
@@ -400,9 +362,6 @@ contract SongBirdzLifeList is ERC721, Ownable {
 		uint16[] memory birdIdsToCommit = new uint16[](birdIdsToClaim.length);
 		uint16[] memory speciesIdsToCommit = new uint16[](birdIdsToClaim.length);
 		uint256 numberOfNewRecords = 0;
-
-		// Temporary bitmask to track species handled within this call
-		uint256[SPECIES_BITMAP_ROWS] memory pendingSpeciesBitmap;
 
 		for (uint256 i = 0; i < birdIdsToClaim.length; i++) {
 
@@ -421,7 +380,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 			}
 
 			// Skip species already recorded by this user (or earlier in this call)
-			if (_isSpeciesRecorded(user, speciesId) || _isSpeciesRecorded(pendingSpeciesBitmap, speciesId)) {
+			if (user.species.get(speciesId)) {
 				continue;
 			}
 
@@ -440,7 +399,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 			}
 
 			// Add this recording to the list of new records to commit
-			_markSpeciesRecorded(pendingSpeciesBitmap, speciesId);
+			user.species.set(speciesId);
 
 			birdIdsToCommit[numberOfNewRecords] = birdId;
 			speciesIdsToCommit[numberOfNewRecords] = speciesId;
@@ -476,29 +435,32 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 * @param speciesProofs      The list of merkle proofs for each bird.
 	 */
 	function publicMintLifeListRecordsFromHistory(
+		address targetUser,
 		uint16[] calldata birdIdsToClaim,
 		uint16[] calldata speciesIdsToClaim,
 		bytes32[][] calldata speciesProofs
-	) external {
+	) external nonReentrant {
+
+		if (!isClaimEnabled) {
+			revert LifeListClaimsDisabled();
+		}
 
 		if (birdIdsToClaim.length == 0) {
 			revert EmptyMint();
 		}
 
-		if (birdIdsToClaim.length != speciesIdsToClaim.length || birdIdsToClaim.length != speciesProofs.length) {
+		if (birdIdsToClaim.length != speciesIdsToClaim.length ||
+			birdIdsToClaim.length != speciesProofs.length) {
 			revert ArrayLengthMismatch();
 		}
 
-		LifeList storage user = users[msg.sender];
+		LifeList storage user = users[targetUser];
 
 		// Build the list of new species recordings to commit
 
 		uint16[] memory birdIdsToCommit = new uint16[](birdIdsToClaim.length);
 		uint16[] memory speciesIdsToCommit = new uint16[](birdIdsToClaim.length);
 		uint256 numberOfNewRecords = 0;
-
-		// Temporary bitmask to track species handled within this call
-		uint256[SPECIES_BITMAP_ROWS] memory pendingSpeciesBitmap;
 
 		for (uint256 i = 0; i < birdIdsToClaim.length; i++) {
 
@@ -510,21 +472,20 @@ contract SongBirdzLifeList is ERC721, Ownable {
 				revert InvalidBirdId();
 			}
 
+			if (!species[speciesId].exists) {
+				continue;
+			}
+
 			// Skip species already recorded by this user (or earlier in this call)
-			if (_isSpeciesRecorded(user, speciesId) || _isSpeciesRecorded(pendingSpeciesBitmap, speciesId)) {
+			if (user.species.get(speciesId)) {
 				continue;
 			}
 
 			// Validate the bird ownership claim via the merkle proof provided
-
-			bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(birdId, speciesId, msg.sender))));
-
-			if (!MerkleProof.verify(speciesProofs[i], historyMerkleTree, leaf)) {
-				revert InvalidHistoryProof();
-			}
+			_verifyHistoryProof(targetUser, birdId, speciesId, speciesProofs[i]);
 
 			// Add this recording to the list of new records to commit
-			_markSpeciesRecorded(pendingSpeciesBitmap, speciesId);
+			user.species.set(speciesId);
 
 			birdIdsToCommit[numberOfNewRecords] = birdId;
 			speciesIdsToCommit[numberOfNewRecords] = speciesId;
@@ -546,7 +507,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 * @dev Unlock the next tier in your life list to increase your maximum
 	 * number of species records.
 	 */
-	function publicUnlockNextTier() external payable {
+	function publicUnlockNextTier() external payable nonReentrant {
 
 		LifeList storage user = users[msg.sender];
 
@@ -590,7 +551,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param speciesId  The species ID.
 	 */
-	function publicGetNameForSpecies(uint16 speciesId) public view returns (string memory) {
+	function publicSpeciesToName(uint16 speciesId) public view returns (string memory) {
 		return species[speciesId].name;
 	}
 
@@ -599,7 +560,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param speciesId  The species ID.
 	 */
-	function publicGetFamilyForSpecies(uint16 speciesId) public view returns (string memory) {
+	function publicSpeciesToFamily(uint16 speciesId) public view returns (string memory) {
 		return species[speciesId].family;
 	}
 
@@ -609,7 +570,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param speciesId  The species ID.
 	 */
-	function publicGetBirdCountForSpecies(uint16 speciesId) public view returns (uint16) {
+	function publicSpeciesToBirdCount(uint16 speciesId) public view returns (uint16) {
 		return species[speciesId].birdCount;
 	}
 
@@ -618,7 +579,10 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param speciesId  The species ID.
 	 */
-	function publicGetFlockForSpecies(uint16 speciesId) public view returns (string memory) {
+	function publicSpeciesToFlock(uint16 speciesId) public view returns (string memory) {
+		if (speciesId >= NUMBER_OF_SPECIES) {
+			revert MaxSpeciesReached();
+		}
 		if (speciesId < 200) {
 			return flocks[0];
 		} else if (speciesId >= 600) {
@@ -634,7 +598,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param birdId  The bird ID.
 	 */
-	function publicGetSpeciesIdForBird(uint16 birdId) public view returns (uint16) {
+	function publicBirdToSpeciesID(uint16 birdId) public view returns (uint16) {
 		return birdIdToSpeciesId[birdId];
 	}
 
@@ -643,8 +607,8 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param birdId  The bird ID.
 	 */
-	function publicGetSpeciesNameForBird(uint16 birdId) public view returns (string memory) {
-		return publicGetNameForSpecies(birdIdToSpeciesId[birdId]);
+	function publicBirdToSpeciesName(uint16 birdId) public view returns (string memory) {
+		return publicSpeciesToName(birdIdToSpeciesId[birdId]);
 	}
 
 	/**
@@ -652,8 +616,8 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param birdId  The bird ID.
 	 */
-	function publicGetSpeciesFamilyForBird(uint16 birdId) public view returns (string memory) {
-		return publicGetFamilyForSpecies(birdIdToSpeciesId[birdId]);
+	function publicBirdToFamily(uint16 birdId) public view returns (string memory) {
+		return publicSpeciesToFamily(birdIdToSpeciesId[birdId]);
 	}
 
 	/**
@@ -661,9 +625,9 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	 *
 	 * @param birdId  The bird ID.
 	 */
-	function publicGetFlockForBird(uint16 birdId) public view returns (string memory) {
+	function publicBirdToFlock(uint16 birdId) public view returns (string memory) {
 		uint16 speciesId = birdIdToSpeciesId[birdId];
-		return publicGetFlockForSpecies(speciesId);
+		return publicSpeciesToFlock(speciesId);
 	}
 
 	/**
@@ -758,27 +722,11 @@ contract SongBirdzLifeList is ERC721, Ownable {
 
 		uint256 index = 0;
 
-		// Walk the species bitmask rows to extract each recorded species ID in ascending order
-		for (uint16 row = 0; row < SPECIES_BITMAP_ROWS; row++) {
-
-			uint256 rowData = user.speciesBitmap[row];
-
-			while (rowData != 0) {
-
-				// Find the position of the lowest set bit in this row
-				uint256 bitIndex = 0;
-
-				while (((rowData >> bitIndex) & 1) == 0) {
-					bitIndex++;
-				}
-
-				// Record this species ID and clear the bit
-				speciesIds[index] = uint16((row * 256) + bitIndex);
-				rowData = rowData & (rowData - 1);
-				index++;
-
+		// Walk the uploaded species in ascending order and collect the recorded ones
+		for (uint16 id = 0; id < currentSpeciesId && index < count; id++) {
+			if (user.species.get(id)) {
+				speciesIds[index++] = id;
 			}
-
 		}
 
 	}
@@ -874,7 +822,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 		// Build JSON metadata
 		string memory json = string(
 			abi.encodePacked(
-				'{"name": "Songbirdz Identification #', Strings.toString(tokenId), '",',
+				'{"name": "Songbirdz Life List #', Strings.toString(tokenId), '",',
 				'"description": "The Songbirdz Life List stores a permanent record of the species of birds a user has collected. Pixel art by xPoli. Code by drytortuga. The art and species data is stored fully onchain.",',
 				'"attributes":',
 				attributes,
@@ -899,7 +847,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 		address to,
 		uint256 tokenId
 	) public override(ERC721) {
-		revert("SongBirdzLifeList: Tokens are non-transferable");
+		revert Soulbound();
 	}
 
 	function safeTransferFrom(
@@ -908,18 +856,49 @@ contract SongBirdzLifeList is ERC721, Ownable {
 		uint256 tokenId,
 		bytes memory _data
 	) public override(ERC721) {
-		revert("SongBirdzLifeList: Tokens are non-transferable");
+		revert Soulbound();
 	}
 
 	function approve(address to, uint256 tokenId) public override(ERC721) {
-		revert("SongBirdzLifeList: Tokens are non-transferable");
+		revert Soulbound();
 	}
 
 	function setApprovalForAll(address operator, bool approved) public override(ERC721) {
-		revert("SongBirdzLifeList: Tokens are non-transferable");
+		revert Soulbound();
+	}
+
+	function _update(address to, uint256 tokenId, address auth)
+		internal
+		override
+		returns (address)
+	{
+		// Allow minting (from == 0); block every transfer and burn
+		if (_ownerOf(tokenId) != address(0)) {
+			revert Soulbound();
+		}
+		return super._update(to, tokenId, auth);
 	}
 
 	/* ------------------------ PRIVATE METHODS -------------------------- */
+
+	/**
+	 * @dev Verifies that the provided bird/species/targetUser combination is
+	 * part of the history merkle tree.
+	 */
+	function _verifyHistoryProof(
+		address targetUser,
+		uint16 birdId,
+		uint16 speciesId,
+		bytes32[] calldata proof
+	) private view {
+
+		bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(birdId, speciesId, targetUser))));
+
+		if (!MerkleProof.verify(proof, historyMerkleTree, leaf)) {
+			revert InvalidHistoryProof();
+		}
+
+	}
 
 	/**
 	 * @dev Commits a set of new species recordings to the user's life list.
@@ -960,9 +939,6 @@ contract SongBirdzLifeList is ERC721, Ownable {
 
 			uint16 speciesId = speciesIdsToCommit[i];
 
-			// Record the species in the user's life list bitmask
-			_markSpeciesRecorded(user, speciesId);
-
 			// Mint a new soulbound ERC-721 token (assigns ownership and emits Transfer)
 			uint256 newTokenId = nextTokenId++;
 
@@ -983,40 +959,6 @@ contract SongBirdzLifeList is ERC721, Ownable {
 	}
 
 	/**
-	 * @dev Returns true if the species ID has already been recorded by the user,
-	 * as tracked in the permanent species bitmask of the user's life list.
-	 */
-	function _isSpeciesRecorded(LifeList storage user, uint16 speciesId) internal view returns (bool) {
-		uint256 row = user.speciesBitmap[speciesId / 256];
-		return ((row >> (uint256(speciesId) % 256)) & 1) == 1;
-	}
-
-	/**
-	 * @dev Returns true if the species ID is marked in the provided bitmask
-	 * (used to track species handled within a single claim call).
-	 */
-	function _isSpeciesRecorded(uint256[SPECIES_BITMAP_ROWS] memory bitmap, uint16 speciesId) internal pure returns (bool) {
-		uint256 row = bitmap[uint256(speciesId) / 256];
-		return ((row >> (uint256(speciesId) % 256)) & 1) == 1;
-	}
-
-	/**
-	 * @dev Sets the bit for the species ID in the permanent species bitmask
-	 * of the user's life list.
-	 */
-	function _markSpeciesRecorded(LifeList storage user, uint16 speciesId) internal {
-		user.speciesBitmap[speciesId / 256] |= (1 << (uint256(speciesId) % 256));
-	}
-
-	/**
-	 * @dev Sets the bit for the species ID in the provided bitmask
-	 * (used to track species handled within a single claim call).
-	 */
-	function _markSpeciesRecorded(uint256[SPECIES_BITMAP_ROWS] memory bitmap, uint16 speciesId) internal pure {
-		bitmap[uint256(speciesId) / 256] |= (1 << (uint256(speciesId) % 256));
-	}
-
-	/**
 	 * @dev Build the JSON attributes for the token.
 	 */
 	function _buildAttributesJSON(uint16 speciesId) private view returns (string memory) {
@@ -1033,7 +975,7 @@ contract SongBirdzLifeList is ERC721, Ownable {
 				'"},{"trait_type":"Family","value":"',
 				speciesToRender.family,
 				'"},{"trait_type":"Flock","value":"',
-				publicGetFlockForSpecies(speciesId),
+				publicSpeciesToFlock(speciesId),
 				'"}]'
 			)
 		);

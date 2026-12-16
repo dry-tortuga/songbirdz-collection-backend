@@ -28,6 +28,8 @@ describe("SongBirdzLifeList", () => {
 			[songbirdzContract.target],
 		);
 
+		await contract.publicEnableLifeListClaims();
+
 		return { contract, songbirdzContract, owner, user1, user2, user3 };
 
 	}
@@ -115,13 +117,13 @@ describe("SongBirdzLifeList", () => {
 			await generateSpecies(contract, 1);
 
 			expect(await contract.publicGetTotalSpecies()).to.equal(1);
-			expect(await contract.publicGetNameForSpecies(0)).to.equal("Species 0");
-			expect(await contract.publicGetFamilyForSpecies(0)).to.equal("Family 0");
-			expect(await contract.publicGetBirdCountForSpecies(0)).to.equal(5);
+			expect(await contract.publicSpeciesToName(0)).to.equal("Species 0");
+			expect(await contract.publicSpeciesToFamily(0)).to.equal("Family 0");
+			expect(await contract.publicSpeciesToBirdCount(0)).to.equal(5);
 
-			expect(await contract.publicGetSpeciesIdForBird(3)).to.equal(0);
-			expect(await contract.publicGetSpeciesNameForBird(3)).to.equal("Species 0");
-			expect(await contract.publicGetSpeciesFamilyForBird(3)).to.equal("Family 0");
+			expect(await contract.publicBirdToSpeciesID(3)).to.equal(0);
+			expect(await contract.publicBirdToSpeciesName(3)).to.equal("Species 0");
+			expect(await contract.publicBirdToFamily(3)).to.equal("Family 0");
 
 		});
 
@@ -165,20 +167,20 @@ describe("SongBirdzLifeList", () => {
 
 			await generateSpecies(contract, 610);
 
-			expect(await contract.publicGetFlockForSpecies(0)).to.equal("Picasso Genesis");
-			expect(await contract.publicGetFlockForSpecies(199)).to.equal("Picasso Genesis");
-			expect(await contract.publicGetFlockForSpecies(200)).to.equal("Deep Blue");
-			expect(await contract.publicGetFlockForSpecies(250)).to.equal("Small & Mighty");
-			expect(await contract.publicGetFlockForSpecies(300)).to.equal("Night & Day");
-			expect(await contract.publicGetFlockForSpecies(610 - 1)).to.equal("Final Migration");
+			expect(await contract.publicSpeciesToFlock(0)).to.equal("Picasso Genesis");
+			expect(await contract.publicSpeciesToFlock(199)).to.equal("Picasso Genesis");
+			expect(await contract.publicSpeciesToFlock(200)).to.equal("Deep Blue");
+			expect(await contract.publicSpeciesToFlock(250)).to.equal("Small & Mighty");
+			expect(await contract.publicSpeciesToFlock(300)).to.equal("Night & Day");
+			expect(await contract.publicSpeciesToFlock(610 - 1)).to.equal("Final Migration");
 
-			expect(await contract.publicGetFlockForBird(1001)).to.equal("Deep Blue");
+			expect(await contract.publicBirdToFlock(1001)).to.equal("Deep Blue");
 
 		});
 
 	});
 
-	describe("publicMintLifeListRecordFromOwnership", () => {
+	describe("publicMintLifeListRecordsFromOwnership", () => {
 
 		it("Should allow the owner to claim a species", async () => {
 
@@ -188,7 +190,7 @@ describe("SongBirdzLifeList", () => {
 
 			await songbirdzContract.publicMintBird(user1.address, 3);
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(3))
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([3]))
 				.to.emit(contract, "SpeciesIdentified")
 				.withArgs(user1.address, 0, 3, "Species 0", 0);
 
@@ -204,7 +206,7 @@ describe("SongBirdzLifeList", () => {
 
 		});
 
-		it("Should not allow claiming without owning the bird", async () => {
+		it("Should skip birds the user does not own", async () => {
 
 			const { contract, songbirdzContract, user1, user2 } = await loadFixture(deployLifeListFixture);
 
@@ -212,12 +214,12 @@ describe("SongBirdzLifeList", () => {
 
 			await songbirdzContract.publicMintBird(user2.address, 3);
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(3))
-				.to.be.revertedWithCustomError(contract, "NotBirdOwner");
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([3]))
+				.to.be.revertedWithCustomError(contract, "NoRecordsToClaim");
 
 		});
 
-		it("Should not allow claiming the same species twice", async () => {
+		it("Should skip species already claimed", async () => {
 
 			const { contract, songbirdzContract, user1 } = await loadFixture(deployLifeListFixture);
 
@@ -226,10 +228,15 @@ describe("SongBirdzLifeList", () => {
 			await songbirdzContract.publicMintBird(user1.address, 0);
 			await songbirdzContract.publicMintBird(user1.address, 1);
 
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(0);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([0]);
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(1))
-				.to.be.revertedWithCustomError(contract, "SpeciesAlreadyIdentified");
+			// Bird 1 is the same species as bird 0, so it is silently skipped
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([1]))
+				.to.be.revertedWithCustomError(contract, "NoRecordsToClaim");
+
+			const [count, , speciesIds] = await contract.publicGetLifeList(user1.address);
+			expect(count).to.equal(1);
+			expect(speciesIds).to.deep.equal([0]);
 
 		});
 
@@ -242,12 +249,12 @@ describe("SongBirdzLifeList", () => {
 			// Tier 1 allows a maximum of 5 species
 			for (let i = 0; i < TIER_1_SIZE; i++) {
 				await songbirdzContract.publicMintBird(user1.address, i * 5);
-				await contract.connect(user1).publicMintLifeListRecordFromOwnership(i * 5);
+				await contract.connect(user1).publicMintLifeListRecordsFromOwnership([i * 5]);
 			}
 
 			await songbirdzContract.publicMintBird(user1.address, TIER_1_SIZE * 5);
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(TIER_1_SIZE * 5))
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([TIER_1_SIZE * 5]))
 				.to.be.revertedWithCustomError(contract, "TierCapacityReached");
 
 			const [count] = await contract.publicGetLifeList(user1.address);
@@ -264,7 +271,7 @@ describe("SongBirdzLifeList", () => {
 
 			await songbirdzContract.publicMintBird(user1.address, 78);
 
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(78);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([78]);
 
 			// It renders the SVG with the correct ( hexadecimal-parsed ) colors
 			const uri = await contract.tokenURI(0);
@@ -294,7 +301,7 @@ describe("SongBirdzLifeList", () => {
 
 			await songbirdzContract.publicMintBird(user1.address, 3);
 
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(3);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([3]);
 
 			await expect(contract.connect(user1).transferFrom(user1.address, user2.address, 0))
 				.to.be.rejected;
@@ -401,7 +408,7 @@ describe("SongBirdzLifeList", () => {
 				.to.be.revertedWithCustomError(contract, "TierCapacityReached");
 
 			// Claim a single species first, then bulk claims should exclude the duplicate
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(0);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([0]);
 
 			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([0, 5, 10, 15, 20]);
 
@@ -413,7 +420,7 @@ describe("SongBirdzLifeList", () => {
 
 	});
 
-	describe("publicMintLifeListRecordFromHistory", () => {
+	describe("publicMintLifeListRecordsFromHistory", () => {
 
 		/**
 		 * Builds a merkle tree containing a record for each (birdId, speciesId, address)
@@ -450,7 +457,7 @@ describe("SongBirdzLifeList", () => {
 
 			const tree = StandardMerkleTree.of(values, ["uint256", "uint256", "address"]);
 
-			await contract.publicSetMerkleTree(tree.root, false);
+			await contract.publicSetMerkleTree(tree.root);
 
 			return { contract, songbirdzContract, owner, user1, user2, tree, values };
 
@@ -468,7 +475,7 @@ describe("SongBirdzLifeList", () => {
 				}
 			}
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromHistory(0, 0, proof))
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(user1.address, [0], [0], [proof]))
 				.to.emit(contract, "SpeciesIdentified")
 				.withArgs(user1.address, 0, 0, "Species 0", 0);
 
@@ -491,7 +498,7 @@ describe("SongBirdzLifeList", () => {
 				}
 			}
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromHistory(1, 2, proof))
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(user1.address, [1], [2], [proof]))
 				.to.be.revertedWithCustomError(contract, "InvalidHistoryProof");
 
 		});
@@ -508,7 +515,7 @@ describe("SongBirdzLifeList", () => {
 				}
 			}
 
-			await expect(contract.connect(user2).publicMintLifeListRecordFromHistory(0, 0, proof))
+			await expect(contract.connect(user2).publicMintLifeListRecordsFromHistory(user2.address, [0], [0], [proof]))
 				.to.be.revertedWithCustomError(contract, "InvalidHistoryProof");
 
 		});
@@ -524,17 +531,17 @@ describe("SongBirdzLifeList", () => {
 				}
 			}
 
-			await contract.connect(user1).publicMintLifeListRecordFromHistory(0, 0, proof);
+			await contract.connect(user1).publicMintLifeListRecordsFromHistory(user1.address, [0], [0], [proof]);
 
 			// user1 now owns bird 1 of species 0 (transferred from user2)
 			await songbirdzContract.publicMintBird(user1.address, 4);
 
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(4))
-				.to.be.revertedWithCustomError(contract, "SpeciesAlreadyIdentified");
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([4]))
+				.to.be.revertedWithCustomError(contract, "NoRecordsToClaim");
 
-			// And claiming species 0 from history again should revert too
-			await expect(contract.connect(user1).publicMintLifeListRecordFromHistory(0, 0, proof))
-				.to.be.revertedWithCustomError(contract, "SpeciesAlreadyIdentified");
+			// And claiming species 0 from history again should be skipped too
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(user1.address, [0], [0], [proof]))
+				.to.be.revertedWithCustomError(contract, "NoRecordsToClaim");
 
 		});
 
@@ -542,10 +549,10 @@ describe("SongBirdzLifeList", () => {
 
 			const { contract } = await loadFixture(deployLifeListFixture);
 
-			await contract.publicSetMerkleTree(ethers.ZeroHash, false);
-			await contract.publicSetMerkleTree(ethers.ZeroHash, true);
+			await contract.publicSetMerkleTree(ethers.ZeroHash);
+			await contract.publicLockMerkleTree();
 
-			await expect(contract.publicSetMerkleTree(ethers.ZeroHash, false))
+			await expect(contract.publicSetMerkleTree(ethers.ZeroHash))
 				.to.be.revertedWithCustomError(contract, "HistoryTreeLocked");
 
 			expect(await contract.historyMerkleTree()).to.equal(ethers.ZeroHash);
@@ -572,7 +579,7 @@ describe("SongBirdzLifeList", () => {
 
 			const tree = StandardMerkleTree.of(values, ["uint256", "uint256", "address"]);
 
-			await contract.publicSetMerkleTree(tree.root, false);
+			await contract.publicSetMerkleTree(tree.root);
 
 			const proofs = [];
 			for (let i = 0; i < values.length; i++) {
@@ -580,6 +587,7 @@ describe("SongBirdzLifeList", () => {
 			}
 
 			await contract.connect(user1).publicMintLifeListRecordsFromHistory(
+				user1.address,
 				[0, 6, 10, 50],
 				[0, 1, 2, 10],
 				proofs,
@@ -606,12 +614,13 @@ describe("SongBirdzLifeList", () => {
 
 			const tree = StandardMerkleTree.of(values, ["uint256", "uint256", "address"]);
 
-			await contract.publicSetMerkleTree(tree.root, false);
+			await contract.publicSetMerkleTree(tree.root);
 
-			await contract.connect(user1).publicMintLifeListRecordFromHistory(0, 0, tree.getProof(0));
+			await contract.connect(user1).publicMintLifeListRecordsFromHistory(user1.address, [0], [0], [tree.getProof(0)]);
 
 			// species 0 is already claimed (skipped), then species 1 and species 1 again (deduped)
 			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(
+				user1.address,
 				[0, 6, 7],
 				[0, 1, 1],
 				[tree.getProof(0), tree.getProof(1), tree.getProof(1)],
@@ -634,9 +643,10 @@ describe("SongBirdzLifeList", () => {
 
 			const tree = StandardMerkleTree.of(values, ["uint256", "uint256", "address"]);
 
-			await contract.publicSetMerkleTree(tree.root, false);
+			await contract.publicSetMerkleTree(tree.root);
 
 			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(
+				user1.address,
 				[0],
 				[0],
 				[tree.getProof(0), tree.getProof(0)],
@@ -656,9 +666,10 @@ describe("SongBirdzLifeList", () => {
 
 			const tree = StandardMerkleTree.of(values, ["uint256", "uint256", "address"]);
 
-			await contract.publicSetMerkleTree(tree.root, false);
+			await contract.publicSetMerkleTree(tree.root);
 
 			await expect(contract.connect(user1).publicMintLifeListRecordsFromHistory(
+				user1.address,
 				[0],
 				[0],
 				[tree.getProof(0)],
@@ -679,7 +690,7 @@ describe("SongBirdzLifeList", () => {
 			// Fill up tier 1 (5 species max)
 			for (let i = 0; i < TIER_1_SIZE; i++) {
 				await songbirdzContract.publicMintBird(user1.address, i * 5);
-				await contract.connect(user1).publicMintLifeListRecordFromOwnership(i * 5);
+				await contract.connect(user1).publicMintLifeListRecordsFromOwnership([i * 5]);
 			}
 
 			// Tier 1 is free -> cannot be unlocked again
@@ -687,7 +698,7 @@ describe("SongBirdzLifeList", () => {
 
 			// Cannot claim more than 5 species in tier 1
 			await songbirdzContract.publicMintBird(user1.address, TIER_1_SIZE * 5);
-			await expect(contract.connect(user1).publicMintLifeListRecordFromOwnership(TIER_1_SIZE * 5))
+			await expect(contract.connect(user1).publicMintLifeListRecordsFromOwnership([TIER_1_SIZE * 5]))
 				.to.be.revertedWithCustomError(contract, "TierCapacityReached");
 
 			// Unlock tier 2 (25 species max)
@@ -698,7 +709,7 @@ describe("SongBirdzLifeList", () => {
 			expect(await contract.publicGetUnlockedTier(user1.address)).to.equal(1);
 
 			// Now the claim will succeed
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(TIER_1_SIZE * 5);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([TIER_1_SIZE * 5]);
 
 			const [count] = await contract.publicGetLifeList(user1.address);
 			expect(count).to.equal(TIER_1_SIZE + 1);
@@ -758,7 +769,7 @@ describe("SongBirdzLifeList", () => {
 			await contract.connect(user2).publicMintLifeListRecordsFromOwnership([15, 20, 25]);
 
 			// user3 needs a bigger tier to hold 10 species
-			await contract.publicBackfillTiers(user3.address, 1, false);
+			await contract.publicBackfillTiers(user3.address, 1);
 
 			// user3 claims 10 species
 			for (let i = 0; i < 10; i++) {
@@ -797,8 +808,8 @@ describe("SongBirdzLifeList", () => {
 			await generateSpecies(contract);
 
 			// Give both users a bigger tier to hold 10 species
-			await contract.publicBackfillTiers(user1.address, 1, false);
-			await contract.publicBackfillTiers(user2.address, 1, false);
+			await contract.publicBackfillTiers(user1.address, 1);
+			await contract.publicBackfillTiers(user2.address, 1);
 
 			// user1 claims 2 species
 			await songbirdzContract.publicMintBird(user1.address, 0);
@@ -844,11 +855,11 @@ describe("SongBirdzLifeList", () => {
 
 			// user1 claims 1 species
 			await songbirdzContract.publicMintBird(user1.address, 0);
-			await contract.connect(user1).publicMintLifeListRecordFromOwnership(0);
+			await contract.connect(user1).publicMintLifeListRecordsFromOwnership([0]);
 
 			// user2 claims 1 species
 			await songbirdzContract.publicMintBird(user2.address, 5);
-			await contract.connect(user2).publicMintLifeListRecordFromOwnership(5);
+			await contract.connect(user2).publicMintLifeListRecordsFromOwnership([5]);
 
 			expect(await contract.publicGetTotalUsers()).to.equal(2);
 			expect(await contract.publicGetUsers(0, 10)).to.deep.equal([user1.address, user2.address]);
